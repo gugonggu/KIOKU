@@ -1,4 +1,5 @@
 import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto";
+import { appendFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { chromium, expect, test } from "@playwright/test";
 import { japanDate } from "../src/lib/trip-details";
@@ -919,6 +920,56 @@ async function seedFiveDayTrip(title: string) {
       values ($1,'홋카이도','2027-02-17','2027-02-21') returning id
   `, [title]));
   return `/trips/${trip.id}`;
+}
+
+/**
+ * A fictional five-day trip shaped like the owner's Otaru day: on Day 3 (2027-02-19) seven of eight schedules link a place
+ * and only three of those places have coordinates. Coordinates are public landmark positions; nothing comes from real trip data.
+ * Day 1 has two consecutive located visits, Day 2 one located place and Day 4 linked places without coordinates.
+ */
+async function seedOtaruTrip(title = "오타루 지도 검증 수첩") {
+  const trip = await seedFiveDayTrip(title);
+  const tripId = trip.split("/").at(-1)!;
+  const places = await asUser(database, ownerA, async (tx) => {
+    const { rows } = await tx.query<{ id: string; display_name: string }>(`insert into public.trip_places
+      (trip_id,display_name,address_text,address_ja,latitude,longitude) values
+      ($1,'오타루역','홋카이도 오타루시 이나호 2','北海道小樽市稲穂2丁目',null,null),
+      ($1,'삼각시장','홋카이도 오타루시 이나호 3','北海道小樽市稲穂3丁目10-16',43.19768,140.99446),
+      ($1,'사카이마치 거리',null,'北海道小樽市堺町',null,null),
+      ($1,'기타이치 가라스 3호관',null,null,null,null),
+      ($1,'오타루 오르골당 본관','홋카이도 오타루시 스미요시초 4-1','北海道小樽市住吉町4-1',43.19237,141.00466),
+      ($1,'르타오 본점',null,null,null,null),
+      ($1,'오타루 운하','홋카이도 오타루시 미나토마치','北海道小樽市港町',43.19983,141.00214),
+      ($1,'오도리 공원',null,'北海道札幌市中央区大通西',43.0606,141.3488),
+      ($1,'삿포로 TV 타워',null,'北海道札幌市中央区大通西1',43.0611,141.3564),
+      ($1,'니조 시장',null,'北海道札幌市中央区南3条東1',43.0574,141.3571),
+      ($1,'삿포로 시계탑',null,null,null,null),
+      ($1,'시로이 고이비토 파크',null,null,null,null),
+      ($1,'모이와산 로프웨이',null,null,null,null)
+      returning id, display_name`, [tripId]);
+    const id = (name: string) => rows.find((row) => row.display_name === name)!.id;
+    await tx.query(`insert into public.itinerary_items (trip_id,title,kind,local_date,time_mode,fixed_local_time,place_id) values
+      ($1,'신치토세 공항 도착','MOVE','2027-02-17','FIXED','12:00',null),
+      ($1,'오도리 공원 산책','PLACE','2027-02-17','FIXED','15:00',$9),
+      ($1,'TV 타워 야경','PLACE','2027-02-17','FIXED','18:00',$10),
+      ($1,'니조 시장 아침','PLACE','2027-02-18','FIXED','08:00',$11),
+      ($1,'시계탑 들르기','PLACE','2027-02-18','FIXED','11:00',$12),
+      ($1,'오타루역 도착','MOVE','2027-02-19','FIXED','09:00',$2),
+      ($1,'삼각시장 아침 해산물','PLACE','2027-02-19','FIXED','09:30',$3),
+      ($1,'사카이마치 거리 산책','PLACE','2027-02-19','FIXED','11:00',$4),
+      ($1,'유리 공방 구경','PLACE','2027-02-19','FIXED','12:00',$5),
+      ($1,'오르골당 본관','PLACE','2027-02-19','FIXED','13:30',$6),
+      ($1,'르타오 디저트','PLACE','2027-02-19','FIXED','15:00',$7),
+      ($1,'오타루 운하 야경','PLACE','2027-02-19','FIXED','17:00',$8),
+      ($1,'삿포로로 돌아가기','MOVE','2027-02-19','FIXED','19:00',null),
+      ($1,'시로이 고이비토 파크','PLACE','2027-02-20','FIXED','10:00',$13),
+      ($1,'모이와산 야경','PLACE','2027-02-20','FIXED','18:00',$14)`,
+    [tripId, id("오타루역"), id("삼각시장"), id("사카이마치 거리"), id("기타이치 가라스 3호관"), id("오타루 오르골당 본관"),
+      id("르타오 본점"), id("오타루 운하"), id("오도리 공원"), id("삿포로 TV 타워"), id("니조 시장"), id("삿포로 시계탑"),
+      id("시로이 고이비토 파크"), id("모이와산 로프웨이")]);
+    return Object.fromEntries(rows.map((row) => [row.display_name, row.id]));
+  });
+  return { trip, tripId, places };
 }
 
 async function seedCompanionReviewTrip() {
@@ -2344,5 +2395,104 @@ test("companion navigation keeps the latest guide after a delayed response and r
     await expect(page.getByRole("heading", { name: "현재 가상 수첩" })).toHaveCount(0);
   } finally {
     release.resolve();
+  }
+});
+
+// Opt-in timing run for the day itinerary map. Set KIOKU_DAY_MAP_PERF to a JSONL output path; it is skipped otherwise.
+// The same steps run against the separate map page (before) and the combined day view (after) so results compare directly.
+test("perf day itinerary and map timings", async ({ page }) => {
+  const output = process.env.KIOKU_DAY_MAP_PERF;
+  test.skip(!output, "Set KIOKU_DAY_MAP_PERF to record timings.");
+  test.setTimeout(900_000);
+  const runs = Number(process.env.KIOKU_DAY_MAP_PERF_RUNS ?? 5);
+  const { trip } = await seedOtaruTrip();
+  const live = process.env.PLAYWRIGHT_LIVE_MAP === "1";
+  if (!live) await page.route(mapStyle, (route) => route.fulfill({ json: testStyle, headers: { "access-control-allow-origin": "*" } }));
+  await page.addInitScript(() => {
+    const marks: Record<string, number> = {};
+    Object.defineProperty(window, "kiokuMarks", { value: marks });
+    const mark = (key: string) => { if (!(key in marks)) marks[key] = performance.now(); };
+    new MutationObserver(() => {
+      if (document.querySelector("[data-schedule-id]")) mark("row");
+      if (document.querySelector('[data-map-state="ready"]')) mark("mapReady");
+      if (document.querySelectorAll("button.kioku-map-pin").length >= 3) mark("pins");
+    }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-map-state"] });
+  });
+  await page.goto("/auth/confirm?type=email&token_hash=local-fixture-link");
+  const day3 = `${trip}/itinerary?date=2027-02-19`;
+  const record = (row: object) => appendFileSync(output!, JSON.stringify({ map: live ? "live" : "stub", ...row }) + "\n");
+
+  // Clicks an element in the page and resolves with the milliseconds until `done` first holds, polled every frame.
+  const timed = (selector: string, done: string) => page.evaluate(([selector, done]) => new Promise<number>((resolve, reject) => {
+    const target = typeof selector === "string" && selector.startsWith("text:")
+      ? [...document.querySelectorAll<HTMLElement>("a, button")].find((node) => node.textContent?.trim() === selector.slice(5))
+      : document.querySelector<HTMLElement>(selector);
+    if (!target) return reject(new Error("missing " + selector));
+    const check = new Function(`return (${done})`) as () => boolean;
+    const start = performance.now();
+    target.click();
+    const limit = start + 30_000;
+    (function tick() {
+      if (check()) resolve(performance.now() - start);
+      else if (performance.now() > limit) reject(new Error("timeout " + done));
+      else requestAnimationFrame(tick);
+    })();
+  }), [selector, done] as const);
+  const mapWithPins = (count: number) => `document.querySelector('[data-map-state="ready"]') && document.querySelectorAll("button.kioku-map-pin").length === ${count}`;
+
+  for (const [viewport, width, height] of [["desktop", 1280, 900], ["mobile", 390, 844]] as const) {
+    await page.setViewportSize({ width, height });
+    for (let run = 0; run <= runs; run++) {
+      // A. First schedule display (and, if the day map is part of the page, when it becomes usable).
+      await page.goto(day3);
+      await expect(page.getByRole("heading", { name: "삼각시장 아침 해산물" })).toBeVisible();
+      const combined = await page.locator("[data-day-map]").count() > 0;
+      if (combined && viewport === "desktop") await page.waitForFunction(mapWithPins(3), undefined, { timeout: 30_000 });
+      const load = await page.evaluate(() => {
+        const marks = Reflect.get(window, "kiokuMarks") as Record<string, number>;
+        const [nav] = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[];
+        return { ttfb: nav.responseStart, dcl: nav.domContentLoadedEventEnd, row: marks.row, mapReady: marks.mapReady, pins: marks.pins };
+      });
+      // B. From the schedule to a usable map with Day 3 pins.
+      let toMap: number;
+      let toMapHow: string;
+      if (!combined) {
+        toMapHow = "row place link → map page";
+        toMap = await timed("[data-schedule-id]:nth-child(2) a.editorial-place-link", mapWithPins(3));
+      } else if (viewport === "desktop") {
+        toMapHow = "already on the page (first row → pins)";
+        toMap = load.pins - load.row;
+      } else {
+        toMapHow = "open map panel";
+        toMap = await timed("text:지도 펼치기", mapWithPins(3));
+      }
+      // C. Date switch to Day 2 (one located place): list first, then the map for the new date.
+      let switchList: number;
+      let switchMap: number | null = null;
+      if (combined) {
+        await page.goto(day3);
+        await expect(page.getByRole("heading", { name: "삼각시장 아침 해산물" })).toBeVisible();
+        if (viewport === "mobile") await page.getByRole("button", { name: "지도 펼치기" }).click();
+        await page.waitForFunction(mapWithPins(3), undefined, { timeout: 30_000 });
+        switchList = await timed('.editorial-date-nav a[aria-label="2027. 2. 18."]', `document.querySelector("#schedule-title")?.textContent.includes("Day 2")`);
+        switchMap = switchList + await page.evaluate(() => new Promise<number>((resolve) => {
+          const start = performance.now();
+          (function tick() {
+            const zoom = Number(document.querySelector("[data-map-zoom]")?.getAttribute("data-map-zoom"));
+            if (document.querySelectorAll("button.kioku-map-pin").length === 1 && zoom >= 15) resolve(performance.now() - start);
+            else requestAnimationFrame(tick);
+          })();
+        }));
+      } else {
+        await page.goto(day3);
+        await expect(page.getByRole("heading", { name: "삼각시장 아침 해산물" })).toBeVisible();
+        switchList = await timed('.editorial-date-nav a[aria-label="2027. 2. 18."]', `document.querySelector("#schedule-title")?.textContent.includes("Day 2")`);
+        // The separate map page switches its own date: measure it on the map page for Day 3 → Day 2.
+        await page.goto(`${trip}/map?date=2027-02-19&filter=date${viewport === "mobile" ? "&view=map" : ""}`);
+        await page.waitForFunction(mapWithPins(3), undefined, { timeout: 30_000 });
+        switchMap = await timed('.places-days a[aria-label="2027. 2. 18."]', `document.querySelector('[data-map-state="ready"]') && document.querySelectorAll("button.kioku-map-pin").length === 1`);
+      }
+      if (run > 0) record({ viewport, run, combined, ...load, toMap, toMapHow, switchList, switchMap });
+    }
   }
 });
