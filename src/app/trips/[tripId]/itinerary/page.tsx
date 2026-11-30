@@ -1,5 +1,6 @@
 import { ArrowLeft, ArrowRight, ChevronRight, MapPin, Plus } from "lucide-react";
 import Link from "next/link";
+import "maplibre-gl/dist/maplibre-gl.css";
 import { Blossom } from "@/components/brand";
 import { EditorialDialog } from "@/components/editorial-dialog";
 import { loadBookings, loadBookingSummaries } from "@/lib/trip-booking-data";
@@ -7,18 +8,24 @@ import { bookingSlots } from "@/lib/booking-slots";
 import { Input } from "@/components/ui/input";
 import { dateLabel, isCalendarDate, japanDate, type Trip } from "@/lib/trip-details";
 import { outsideTrip, planCalendar as calendar, planDay, shiftDay, sortSchedule } from "@/lib/trip-plan";
-import { loadTripPlan, type PlanSchedule } from "@/lib/trip-plan-data";
+import { loadTripPlaces, loadTripPlan, type PlanSchedule } from "@/lib/trip-plan-data";
+import { dayMapPlan } from "@/lib/trip-day-map";
+import { placesArea } from "@/lib/geoapify";
 import { loadTripVisits } from "@/lib/trip-memory-data";
 import { getTrip, isTripId } from "@/lib/trips";
 import { notFound } from "next/navigation";
 import { randomUUID } from "node:crypto";
 import { TripLoadError } from "../../trip-load-error";
 import { DayCards, dayNumber, timeLabel, TripTabs } from "../editorial";
+import { savePlaceForSchedule } from "../map/actions";
 import { mapHref } from "../map/links";
+import { PlaceEditor } from "../map/place-editor";
 import { changePlacement, saveItinerary } from "./actions";
+import { DayMapPanel, DayMapProvider } from "./day-map";
 import { PlacementForm, ScheduleEditor } from "./forms";
-import { itineraryHref } from "./links";
+import { itineraryHref, itinerarySelectedHref } from "./links";
 import { ScheduleList } from "./schedule-list";
+import "./day-map.css";
 
 export const metadata = { title: "여행 일정" };
 
@@ -55,8 +62,10 @@ export default async function ItineraryPage({ params, searchParams }: PageProps<
   const [{ tripId }, query] = await Promise.all([params, searchParams]);
   if (!isTripId(tripId)) notFound();
   // Ownership and data load in one round of queries. RLS limits every query to the owner; the trip check still gates rendering.
-  const [{ data: trip, error }, plan, bookingRows, visitRows] = await Promise.all([
+  // Editing a schedule's place from the day view needs the place's full fields.
+  const [{ data: trip, error }, plan, bookingRows, visitRows, placeRows] = await Promise.all([
     getTrip(tripId), loadTripPlan(tripId), loadBookingSummaries(tripId), query.view === "candidates" ? null : loadTripVisits(tripId),
+    query.mode === "place" ? loadTripPlaces(tripId) : null,
   ]);
   if (error || !trip) return <TripLoadError />;
   // A booking slot fills the add form; the user still reviews and saves it.
@@ -103,6 +112,8 @@ export default async function ItineraryPage({ params, searchParams }: PageProps<
   const placing = mode === "move" || mode === "restore" || mode === "delete";
   if ((mode === "edit" || copy || placing) && !item) notFound();
   if (mode === "restore" && !item?.archived_date) notFound();
+  const placeEdit = mode === "place" && !candidates && date && item?.local_date === date && item.place_id === query.place ? item : undefined;
+  if (mode === "place" && !placeEdit) notFound();
 
   const editor = (entry?: PlanSchedule, initialPlace?: (typeof plan.places)[number]) => {
     const initialDate = initialPlace && typeof query.date === "string" && isCalendarDate(query.date) ? query.date : date;
@@ -176,11 +187,20 @@ export default async function ItineraryPage({ params, searchParams }: PageProps<
   });
   const addLabel = candidates ? "후보 추가" : "일정 추가";
   const add = itineraryHref(trip.id, date, "add", undefined, candidates);
+  // The dated view shows the day's map next to (desktop) or above (phone) the schedule.
+  const dayMap = date && !candidates ? dayMapPlan(visibleItems, plan.places) : null;
+  const selectedId = typeof query.selected === "string" ? query.selected : undefined;
+  const placeBack = placeEdit && date ? itinerarySelectedHref(trip.id, date, placeEdit.id) : back;
+  const editedPlace = placeEdit && placeRows?.places.find(({ id }) => id === placeEdit.place_id);
+  const area = placeEdit ? placesArea(plan.places) : undefined;
 
-  return <div className="editorial-page editorial-itinerary">
+  const page = <div className="editorial-page editorial-itinerary">
     {header}
-    <div className="editorial-itinerary-grid">
+    <div className="editorial-itinerary-grid" data-day-map-grid={dayMap ? "true" : undefined}>
       {date && <DateNavigation trip={trip} date={date} today={today} counts={counts} />}
+      {dayMap && date && <DayMapPanel date={date} pins={dayMap.pins} route={dayMap.route} linked={dayMap.stops.length}
+        unlocated={dayMap.stops.filter(({ located }) => !located).length} scheduled={onDay.length}
+        placesHref={mapHref(trip.id, { date, filter: "date" })} />}
       <div className="editorial-timeline-column">
         <section className="plan-section editorial-timeline-section" aria-labelledby="schedule-title">
           <div className="editorial-timeline-heading">
@@ -194,7 +214,7 @@ export default async function ItineraryPage({ params, searchParams }: PageProps<
           </div>
           {candidates ? undated.length ? <ScheduleList key={back} items={undated} tripId={trip.id} date={date} places={plan.places} bookings={bookings} candidate /> :
             <p className="plan-empty">날짜를 아직 정하지 않은 일정이 없어요.</p>
-            : date ? onDay.length ? <ScheduleList key={back} items={onDay} tripId={trip.id} date={date} places={plan.places} bookings={bookings} visits={visitStatusesById} /> :
+            : date ? onDay.length ? <ScheduleList key={back} items={onDay} tripId={trip.id} date={date} places={plan.places} bookings={bookings} visits={visitStatusesById} dayMap /> :
               <div className="plan-empty itinerary-empty-day"><p>이 날짜에 등록된 일정이 없어요.</p>
                 <Link href={add} scroll={false} className="primary-button itinerary-empty-add"><Plus size={17} aria-hidden />첫 일정 만들기</Link></div>
               : <p className="plan-empty">여행 기간을 정하면 날짜별로 일정을 볼 수 있어요. <Link href={`${homeHref}/edit#trip-dates`} className="quiet-link">여행 날짜 정하기</Link></p>}
@@ -210,7 +230,7 @@ export default async function ItineraryPage({ params, searchParams }: PageProps<
           ))}
         </section>}
       </div>
-      <aside className="editorial-side-panel editorial-paper" aria-label="일정 장소 요약">
+      {!dayMap && <aside className="editorial-side-panel editorial-paper" aria-label="일정 장소 요약">
         <div className="editorial-side-heading"><div className="editorial-icon"><MapPin size={19} aria-hidden /></div>
           <h2>{candidates ? "후보의 장소" : "이날의 장소"}</h2></div>
         {currentPlaces.length ? <ul>{currentPlaces.map((place) => <li key={place.id} className="editorial-side-place">
@@ -225,11 +245,18 @@ export default async function ItineraryPage({ params, searchParams }: PageProps<
           </li>)}</ul>
         </li>)}</ul> : <p className="plan-meta">연결된 장소가 없어요.</p>}
         <Link href={map} className="quiet-link">지도 열기<ChevronRight size={15} aria-hidden /></Link>
-      </aside>
+      </aside>}
     </div>
     <TripTabs href={homeHref} active="itinerary" date={date} mapLink={map} />
     {quick && <EditorialDialog title={copy ? "일정 복사" : addLabel} back={back}>
       {editor(undefined, plan.places.find(({ id }) => id === query.place))}
     </EditorialDialog>}
+    {placeEdit && date && <EditorialDialog title="장소 위치 등록" back={placeBack}>
+      {editedPlace ? <PlaceEditor tripId={trip.id} item={editedPlace} back={placeBack} start={area && [area.longitude, area.latitude]}
+        action={savePlaceForSchedule.bind(null, trip.id, editedPlace.id, editedPlace.content_version, { date, schedule: placeEdit.id })} />
+        : <div className="notice notice-error" role="alert"><p>장소를 불러오지 못했어요.</p>
+          <Link className="quiet-link" href={placeBack}>일정으로 돌아가기</Link></div>}
+    </EditorialDialog>}
   </div>;
+  return dayMap && date ? <DayMapProvider date={date} stops={dayMap.stops} initialSelected={selectedId}>{page}</DayMapProvider> : page;
 }

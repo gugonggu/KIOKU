@@ -1,0 +1,90 @@
+/* v1.2 day itinerary map: the selected day's schedule beside (desktop) or under (phone) its map. */
+.editorial-itinerary:has([data-day-map-grid]) { max-width: 1320px; }
+.day-map { display: grid; gap: 8px; min-width: 0; align-content: start; }
+.day-map-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.day-map-bar .plan-meta { font-size: .78rem; text-align: end; overflow-wrap: anywhere; }
+.day-map-toggle {
+  display: inline-flex; flex: none; align-items: center; gap: 6px; min-height: 44px; padding: 0 12px; cursor: pointer;
+  border: 1px solid var(--ed-line); border-radius: 999px; background: var(--ed-paper); color: #2f5641; font-size: .88rem; font-weight: 700;
+}
+.day-map-toggle[aria-expanded="true"] { background: var(--ed-sage); border-color: #829983; }
+.day-map-toggle[aria-expanded="true"] .day-map-chevron { transform: rotate(180deg); }
+.day-map-body { display: grid; gap: 6px; min-width: 0; }
+.day-map .place-map { gap: 6px; }
+.day-map .place-map-viewport, .day-map-placeholder {
+  height: clamp(340px, calc(100dvh - 160px), 760px); border: 1px solid var(--ed-line); border-radius: 16px; background: #e8ebe3;
+}
+.day-map .place-map-footer { order: 1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; }
+.day-map .place-map-footer p { font-size: .72rem; }
+.day-map .place-map-footer a { white-space: nowrap; }
+.place-map-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.day-map-legend, .day-map-note { font-size: .78rem; overflow-wrap: anywhere; }
+.day-map-empty {
+  display: grid; justify-items: start; gap: 6px; padding: 16px; min-width: 0;
+  border: 1px dashed #b9c2b5; border-radius: 16px; background: #f8faf4; overflow-wrap: anywhere;
+}
+.day-map-empty > svg { color: var(--color-muted-ink); }
+.day-map-empty .quiet-link { margin-inline-start: -8px; }
+
+/* Pins match the places map; a hovered or focused row outlines its pin without moving the map. */
+.day-map .kioku-map-pin {
+  width: 44px; height: 44px; border: 5px solid transparent; background: var(--color-primary) padding-box; box-shadow: inset 0 0 0 2px #fff;
+  font-size: .8rem; font-weight: 750; filter: drop-shadow(0 2px 3px #2a201640);
+}
+.day-map .kioku-map-pin[data-badge] { font-size: .66rem; letter-spacing: -.03em; }
+.day-map .kioku-map-pin[data-highlighted] { z-index: 3; border-width: 2px; border-color: #d39a3a; background-color: #2f6a4b; }
+.day-map .kioku-map-pin[aria-pressed="true"] { z-index: 4; border-width: 2px; border-color: transparent; background-color: var(--color-clay); outline: 0; box-shadow: inset 0 0 0 3px #fff; }
+
+/* Rows linked to a pin. */
+.editorial-entry:has(.day-map-stop) .editorial-entry-card { cursor: pointer; }
+.editorial-entry[data-map-highlighted] .editorial-entry-card { border-color: #9fb29f; background: #f4f6ee; }
+.editorial-entry[data-map-selected] .editorial-entry-card { border-color: #7f9a86; background: var(--ed-sage); box-shadow: 0 0 0 2px #7f9a8640; }
+.day-map-stop { display: grid; gap: 2px; min-width: 0; margin-top: 2px; }
+.day-map-place { justify-self: start; gap: 7px; padding: 0; border: 0; background: none; text-align: start; cursor: pointer; color: #355744; }
+.day-map-place .place-number { width: 26px; height: 26px; font-size: .76rem; }
+.day-map-place[aria-pressed="true"] strong { color: #254936; }
+.day-map-missing { display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; font-size: .78rem; color: #7a4a2f; }
+.editorial-entry-copy .day-map-missing { margin-top: 0; }
+.day-map-missing > svg { flex: none; }
+.day-map-missing .quiet-link { min-height: 44px; padding-inline: 8px; font-size: .8rem; }
+.day-map-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding-block: 2px 4px; }
+.day-map-actions .quiet-link { gap: 5px; min-height: 44px; font-size: .84rem; border: 1px solid var(--ed-line); background: var(--ed-paper); }
+
+@media (max-width: 839px) {
+  /* The map stays at the top of the screen while the schedule scrolls under it. */
+  .day-map {
+    position: sticky; top: 0; z-index: 3; gap: 6px; padding-block: 6px; background: var(--ed-paper);
+    border-block-end: 1px solid var(--ed-line);
+  }
+  .day-map:not([data-open]) .day-map-body { display: none; }
+  .day-map .place-map-viewport, .day-map-placeholder { height: clamp(170px, 30dvh, 300px); }
+  .day-map .place-map-footer p { font-size: .68rem; }
+  .day-map .place-map-locate { min-height: 44px; padding-inline: 10px; }
+  .day-map-legend { font-size: .74rem; }
+  .editorial-itinerary-grid[data-day-map-grid] .editorial-entry { scroll-margin-top: 72px; }
+  .editorial-itinerary-grid[data-day-map-grid]:has(.day-map[data-open]) .editorial-entry { scroll-margin-top: calc(clamp(170px, 30dvh, 300px) + 150px); }
+}
+
+@media (min-width: 840px) {
+  .editorial-itinerary-grid[data-day-map-grid] { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+  .editorial-itinerary-grid[data-day-map-grid] > .editorial-date-nav { grid-column: 1 / -1; }
+  .editorial-itinerary-grid[data-day-map-grid] > .editorial-timeline-column { grid-column: 1; grid-row: 2; }
+  .day-map { grid-column: 2; grid-row: 2; position: sticky; top: 16px; }
+  .day-map-toggle { display: none; }
+  .day-map-bar { justify-content: end; min-height: 20px; }
+}
+
+@media (min-width: 840px) and (max-width: 1179px) {
+  /* Two columns leave no room for the vertical date list; the day cards run across the top instead. */
+  .editorial-itinerary-grid[data-day-map-grid] .editorial-date-nav .editorial-days {
+    flex-direction: row; overflow-x: auto; margin: -4px -4px -7px; padding: 4px 4px 7px;
+  }
+  .editorial-itinerary-grid[data-day-map-grid] .editorial-date-nav .editorial-day { flex: 1 0 92px; }
+}
+
+@media (min-width: 1180px) {
+  .editorial-itinerary-grid[data-day-map-grid] { grid-template-columns: 176px minmax(0, 1fr) minmax(0, 1.05fr); gap: 24px; }
+  .editorial-itinerary-grid[data-day-map-grid] > .editorial-date-nav { grid-column: 1; grid-row: 1; }
+  .editorial-itinerary-grid[data-day-map-grid] > .editorial-timeline-column { grid-column: 2; grid-row: 1; }
+  .day-map { grid-column: 3; grid-row: 1; }
+}

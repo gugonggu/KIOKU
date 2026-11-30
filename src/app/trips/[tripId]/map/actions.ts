@@ -2,8 +2,11 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import type { PlaceFields } from "@/lib/database.types";
+import { isCalendarDate } from "@/lib/trip-details";
 import { filterPlaces, parsePlace, searchPlaces } from "@/lib/trip-places";
 import { isTripId, requireTripClient } from "@/lib/trips";
+import { itinerarySelectedHref } from "../itinerary/links";
 import { mapHref, type MapContext } from "./links";
 import { writeTripPlace } from "./place-write";
 
@@ -21,9 +24,7 @@ function complete(tripId: string, context: MapContext, place?: string): never {
   return redirect(mapHref(tripId, { ...context, place }));
 }
 
-export async function savePlace(
-  tripId: string, id: string, version: number | null, context: MapContext, _previous: PlaceState, form: FormData,
-): Promise<PlaceState> {
+async function writePlace(tripId: string, id: string, version: number | null, form: FormData): Promise<PlaceState | { fields: PlaceFields }> {
   const { client } = await requireTripClient();
   if (!isTripId(tripId) || !valid(id, version)) return changed;
   const fields = parsePlace(form);
@@ -35,9 +36,31 @@ export async function savePlace(
   if (data.status === "duplicate" && data.id) return { duplicate: data.id };
   if (data.status === "existing" && data.id) return { error: "이 장소는 이미 저장됐어요.", existing: data.id };
   if (data.status !== "saved") return changed;
+  return { fields };
+}
+
+export async function savePlace(
+  tripId: string, id: string, version: number | null, context: MapContext, _previous: PlaceState, form: FormData,
+): Promise<PlaceState> {
+  const result = await writePlace(tripId, id, version, form);
+  if (!("fields" in result)) return result;
+  const { fields } = result;
   const added = version === null;
   const matches = !added || searchPlaces(filterPlaces([{ ...fields, id }], [], context.filter ?? "all", context.date ?? null), context.query ?? "").length > 0;
   return complete(tripId, context, matches ? id : context.place);
+}
+
+/** Saves an existing place edited from the day itinerary and returns to the same date with its schedule selected. */
+export async function savePlaceForSchedule(
+  tripId: string, id: string, version: number, back: { date: string; schedule: string }, _previous: PlaceState, form: FormData,
+): Promise<PlaceState> {
+  if (!isCalendarDate(back.date) || !isTripId(back.schedule) || !Number.isInteger(version)) return changed;
+  const result = await writePlace(tripId, id, version, form);
+  if (!("fields" in result)) return result;
+  revalidatePath(`/trips/${tripId}`);
+  revalidatePath(`/trips/${tripId}/map`);
+  revalidatePath(`/trips/${tripId}/itinerary`);
+  return redirect(itinerarySelectedHref(tripId, back.date, back.schedule));
 }
 
 export async function deletePlace(

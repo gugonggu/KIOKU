@@ -1212,7 +1212,10 @@ test("release trip adds a saved candidate to the flexible day and preserves its 
   await expect(page).toHaveURL(/itinerary\?date=2027-02-20$/);
   const entry = page.locator("[data-schedule-id]").filter({ hasText: "가상 자유일 공원" });
   await expect(entry.getByText("시간 미정")).toBeVisible();
-  await entry.getByRole("link", { name: "지도에서 장소 보기" }).click();
+  // The day view selects the row on its map; the place detail stays one step away in the row.
+  await entry.getByRole("button", { name: "방문 1 · 가상 자유일 공원 선택" }).click();
+  await expect(entry.getByText("좌표 없음", { exact: true })).toBeVisible();
+  await entry.getByRole("link", { name: "가상 자유일 공원 장소 상세" }).click();
   await place.getByRole("link", { name: "가상 자유일 공원" }).click();
   await expect(page).toHaveURL(/date=2027-02-20#schedule-/);
   const result = await asUser(database, ownerA, (tx) => tx.query("select id from public.trip_places where trip_id=$1", [tripId]));
@@ -1414,6 +1417,8 @@ test("M2 archives and restores a linked afternoon item and confirms dates outsid
   await expect(impact).not.toContainText("2027. 2. 16.");
   await page.getByRole("button", { name: "영향을 확인하고 저장" }).click();
   await expect(page).toHaveURL(new URL(trip, baseURL).href);
+  // Let the redirect finish rendering the trip home before starting the next navigation.
+  await expect(page.getByRole("heading", { name: "오타루 여행", level: 1 })).toBeVisible();
   await page.goto(`${trip}/itinerary?date=2027-02-22`);
   await expect(page.getByRole("region", { name: "날짜별 일정" }).getByRole("heading", { name: "운하 산책" })).toBeVisible();
   await expect(outside.getByRole("heading", { name: "사전 준비" })).toBeVisible();
@@ -1524,8 +1529,9 @@ test("M3 manually saves a Japanese place, shows a map pin and links or detaches 
     await page.getByLabel("일정 이름").fill(title);
     await page.getByRole("button", { name:"일정 저장", exact:true }).click();
     await expect(page.getByRole("heading", { name:title })).toBeVisible();
-    await page.locator("[data-schedule-id]").filter({ has:page.getByRole("heading", { name:title }) })
-      .getByRole("link", { name:"지도에서 장소 보기" }).click();
+    const visit = page.locator("[data-schedule-id]").filter({ has:page.getByRole("heading", { name:title }) });
+    await visit.getByRole("button", { name:/삿포로 테스트 장소 지도에서 보기$/ }).click();
+    await visit.getByRole("link", { name:"삿포로 테스트 장소 장소 상세" }).click();
     await expect(detail.getByRole("heading", { name:"삿포로 테스트 장소" })).toBeVisible();
   }
   await expect(page.getByLabel("장소를 볼 날짜")).toHaveValue("2027-02-17");
@@ -1535,12 +1541,13 @@ test("M3 manually saves a Japanese place, shows a map pin and links or detaches 
   await firstVisit.getByRole("link", { name:"첫 방문 일정 수정" }).click();
   await page.getByLabel("연결할 장소").selectOption("");
   await page.getByRole("button", { name:"일정 저장", exact:true }).click();
-  await expect(firstVisit.getByRole("link", { name:"지도에서 장소 보기" })).toHaveCount(0);
-  await expect(secondVisit.getByRole("link", { name:"지도에서 장소 보기" })).toBeVisible();
+  await expect(firstVisit.getByRole("button", { name:/삿포로 테스트 장소/ })).toHaveCount(0);
+  await expect(secondVisit.getByRole("button", { name:"방문 1 · 삿포로 테스트 장소 지도에서 보기" })).toBeVisible();
   await firstVisit.getByRole("link", { name:"첫 방문 일정 수정" }).click();
   await page.getByLabel("연결할 장소").selectOption({ label:"삿포로 테스트 장소" });
   await page.getByRole("button", { name:"일정 저장", exact:true }).click();
-  await firstVisit.getByRole("link", { name:"지도에서 장소 보기" }).click();
+  await firstVisit.getByRole("button", { name:/삿포로 테스트 장소 지도에서 보기$/ }).click();
+  await firstVisit.getByRole("link", { name:"삿포로 테스트 장소 장소 상세" }).click();
   await expect(detail.getByRole("heading", { name:"삿포로 테스트 장소" })).toBeVisible();
   await detail.getByRole("link", { name:"장소 삭제" }).click();
   await expect(page.getByText(/연결된 일정 2개의 장소 연결을 해제/)).toBeVisible();
@@ -1549,7 +1556,8 @@ test("M3 manually saves a Japanese place, shows a map pin and links or detaches 
   await page.goto(`${trip}/itinerary?date=2027-02-17`);
   await expect(page.getByRole("heading", { name:"첫 방문" })).toBeVisible();
   await expect(page.getByRole("heading", { name:"둘째 방문" })).toBeVisible();
-  await expect(page.getByRole("link", { name:"지도에서 장소 보기" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name:/삿포로 테스트 장소/ })).toHaveCount(0);
+  await expect(page.getByRole("region", { name:"이날의 지도" })).toContainText("이날 일정에 연결된 장소가 없어요.");
 });
 
 test("M3 debounces Japanese search, handles service errors and saves a selected result only on confirmation", async ({ page }) => {
@@ -1653,7 +1661,7 @@ test("editorial home opens a keyboard-dismissable quick add without losing the d
   await dialog.getByLabel("일정 이름").fill("삿포로역에서 만나기");
   await dialog.getByRole("button", { name: "일정 저장" }).click();
   const visit = page.locator("[data-schedule-id]").filter({ has: page.getByRole("heading", { name: "삿포로역에서 만나기" }) });
-  await expect(visit.getByRole("link", { name: "지도에서 장소 보기" })).toBeVisible();
+  await expect(visit.getByRole("button", { name: /삿포로역 (지도에서 보기|선택)$/ })).toBeVisible();
   const { rows: [saved] } = await asUser(database, ownerA, (tx) => tx.query(
     "select s.local_date::text, s.time_mode, p.display_name from itinerary_items s join trip_places p on p.id=s.place_id where s.title=$1",
     ["삿포로역에서 만나기"],
@@ -1738,9 +1746,10 @@ test("editorial desktop and mobile keep saved places and quick-add controls in r
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     await capture(`home-${width}`);
     await page.getByRole("link", { name: "일정 보기", exact: true }).click();
-    const places = page.getByRole("complementary", { name: "일정 장소 요약" });
-    if (width === 1440) await expect(places).toBeVisible();
-    else await expect(places).toBeHidden();
+    // The day map replaces the side summary: beside the schedule on desktop, collapsed above it on phones.
+    await expect(page.getByRole("complementary", { name: "일정 장소 요약" })).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "이날의 지도" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "지도 펼치기" })).toBeVisible({ visible: width < 840 });
     await expect(page.getByRole("heading", { name: "오도리 공원 산책" })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     await capture(`itinerary-${width}`);
@@ -1768,7 +1777,7 @@ test("editorial desktop and mobile keep saved places and quick-add controls in r
     if (width === 320) {
       await dialog.getByRole("button", { name: "일정 저장" }).click();
       await expect(page.locator("[data-schedule-id]").filter({ has: page.getByRole("heading", { name: "오도리 공원", exact: true }) })
-        .getByRole("link", { name: "지도에서 장소 보기" })).toBeVisible();
+        .getByRole("button", { name: /오도리 공원 선택$/ })).toBeVisible();
     } else {
       await dialog.getByRole("button", { name: "닫기" }).click();
       await expect(dialog).toHaveCount(0);
@@ -1882,7 +1891,7 @@ test("editorial places workspace keeps list, map and selection in sync on deskto
   await quick.getByRole("button", { name: "일정 저장" }).click();
   await expect(page).toHaveURL(/itinerary\?date=2027-02-17$/);
   await expect(page.locator("[data-schedule-id]").filter({ has: page.getByRole("heading", { name: "운하 저녁 산책" }) })
-    .getByRole("link", { name: "지도에서 장소 보기" })).toBeVisible();
+    .getByRole("button", { name: /오타루 운하 지도에서 보기$/ })).toBeVisible();
 
   await page.goto(`${trip}/map?date=2027-02-17`);
   await page.getByRole("link", { name: "장소 추가" }).click();
@@ -2398,6 +2407,245 @@ test("companion navigation keeps the latest guide after a delayed response and r
   }
 });
 
+test("day itinerary map links the Otaru day schedule and its pins on desktop and mobile", async ({ page }) => {
+  test.setTimeout(150_000);
+  const { trip, places } = await seedOtaruTrip();
+  if (process.env.PLAYWRIGHT_LIVE_MAP !== "1") {
+    await page.route(mapStyle, (route) => route.fulfill({ json: testStyle, headers: { "access-control-allow-origin": "*" } }));
+  }
+  await page.goto("/auth/confirm?type=email&token_hash=local-fixture-link");
+  const capture = async (name: string) => {
+    const directory = process.env.KIOKU_UI_SCREENSHOTS;
+    if (!directory) return;
+    await page.evaluate(() => document.fonts.ready);
+    if (process.env.PLAYWRIGHT_LIVE_MAP === "1") await page.waitForLoadState("networkidle").catch(() => {});
+    await page.screenshot({ path: `${directory}/${name}.png`, animations: "disabled" });
+  };
+  const dayMap = page.getByRole("region", { name: "이날의 지도" });
+  const canvas = page.getByRole("region", { name: "장소 지도" });
+  const viewport = canvas.locator(".place-map-viewport");
+  const pin = (name: string) => page.getByRole("button", { name: `지도 핀: ${name}` });
+  const row = (title: string) => page.locator("[data-schedule-id]").filter({ has: page.getByRole("heading", { name: title, exact: true }) });
+  const zoom = async () => Number(await viewport.getAttribute("data-map-zoom"));
+  const inside = async (marker: ReturnType<typeof pin>) => {
+    const frame = (await viewport.boundingBox())!;
+    const box = await marker.boundingBox();
+    return Boolean(box && box.x >= frame.x && box.y >= frame.y && box.x + box.width <= frame.x + frame.width && box.y + box.height <= frame.y + frame.height);
+  };
+  const drag = async (dx: number, dy: number) => {
+    const frame = (await viewport.boundingBox())!;
+    const x = frame.x + frame.width / 2;
+    const y = frame.y + frame.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + dx, y + dy, { steps: 10 });
+    await page.mouse.up();
+  };
+  const located = ["삼각시장", "오타루 오르골당 본관", "오타루 운하"];
+  // Where a pin sits inside the map frame; the page itself may scroll around the sticky map.
+  const offset = async (marker: ReturnType<typeof pin>) => {
+    const [frame, box] = [(await viewport.boundingBox())!, (await marker.boundingBox())!];
+    return [Math.round(box.x - frame.x), Math.round(box.y - frame.y)];
+  };
+
+  // Desktop: the timeline on the left and the day's map on the right, framed without any manual zoom.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`${trip}/itinerary?date=2027-02-19`);
+  await expect(dayMap).toBeVisible();
+  await expect(page.locator("button.kioku-map-pin")).toHaveCount(3, { timeout: 12000 });
+  await expect(viewport).toHaveAttribute("data-map-zoom", /\d/);
+  for (const [name, number] of [["삼각시장", "2"], ["오타루 오르골당 본관", "5"], ["오타루 운하", "7"]]) {
+    await expect(pin(name)).toHaveText(number);
+    expect(await inside(pin(name))).toBe(true);
+  }
+  expect(await zoom()).toBeGreaterThan(13);
+  const listBox = (await page.locator(".editorial-timeline-column").boundingBox())!;
+  expect(listBox.x + listBox.width).toBeLessThan((await dayMap.boundingBox())!.x);
+  await expect(dayMap).toContainText("지도 핀 3곳 · 위치 미등록 일정 4개");
+  await expect(dayMap).toContainText("핀 번호는 이날 방문 순서예요.");
+  await expect(row("삼각시장 아침 해산물").getByRole("button", { name: "방문 2 · 삼각시장 지도에서 보기" })).toBeVisible();
+  await expect(row("오르골당 본관").locator(".place-number")).toHaveText("5");
+  await expect(page.getByText("좌표 없음", { exact: true })).toHaveCount(4);
+  await expect(row("삿포로로 돌아가기").locator(".place-number")).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(1440);
+  await capture("day-map-otaru-1440");
+
+  // Hover and keyboard focus outline a pin without moving the map.
+  const before = await offset(pin("오타루 오르골당 본관"));
+  const zoomBefore = await zoom();
+  await row("오르골당 본관").getByRole("heading").hover();
+  await expect(pin("오타루 오르골당 본관")).toHaveAttribute("data-highlighted", "");
+  await expect(row("오르골당 본관")).toHaveAttribute("data-map-highlighted", "true");
+  expect(await offset(pin("오타루 오르골당 본관"))).toEqual(before);
+  expect(await zoom()).toBe(zoomBefore);
+  await page.mouse.move(5, 5);
+  await expect(pin("오타루 오르골당 본관")).not.toHaveAttribute("data-highlighted", "");
+  await row("오타루 운하 야경").getByRole("button", { name: /오타루 운하 지도에서 보기$/ }).focus();
+  await expect(pin("오타루 운하")).toHaveAttribute("data-highlighted", "");
+  await expect(pin("오타루 오르골당 본관")).not.toHaveAttribute("data-highlighted", "");
+
+  // Selecting a row selects its pin and offers directions and the place detail in the list.
+  await row("삼각시장 아침 해산물").getByRole("heading").click();
+  await expect(pin("삼각시장")).toHaveAttribute("aria-pressed", "true");
+  await expect(row("삼각시장 아침 해산물")).toHaveAttribute("data-map-selected", "true");
+  await expect(row("삼각시장 아침 해산물").getByRole("link", { name: "삼각시장 Google Maps 길찾기" }))
+    .toHaveAttribute("href", /destination=43\.19768%2C140\.99446/);
+  await expect(row("삼각시장 아침 해산물").getByRole("link", { name: "삼각시장 장소 상세" }))
+    .toHaveAttribute("href", new RegExp(`/map\\?date=2027-02-19&filter=date&place=${places["삼각시장"]}$`));
+  await expect(row("오르골당 본관").getByRole("link", { name: /길찾기/ })).toHaveCount(0);
+  await capture("day-map-selected-1440");
+
+  // A pin outside the view is brought back without changing the zoom the user chose.
+  await canvas.getByRole("button", { name: "Zoom in" }).click();
+  await expect.poll(zoom).toBeGreaterThan(zoomBefore + 0.9);
+  await drag(420, 0);
+  await expect.poll(() => inside(pin("오타루 오르골당 본관"))).toBe(false);
+  const zoomedIn = await zoom();
+  await row("오르골당 본관").getByRole("heading").click();
+  await expect(pin("오타루 오르골당 본관")).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => inside(pin("오타루 오르골당 본관"))).toBe(true);
+  expect(await zoom()).toBe(zoomedIn);
+
+  // A moved map stays put while the page refreshes after a change, until the user frames the day again.
+  await drag(160, 90);
+  await page.waitForTimeout(300);
+  const moved = await offset(pin("오타루 운하"));
+  await row("르타오 디저트").locator(".schedule-visit summary").click();
+  await row("르타오 디저트").getByRole("button", { name: "방문 완료" }).click();
+  await expect(row("르타오 디저트").locator(".schedule-visit summary")).toHaveAccessibleName(/방문 상태: 방문 완료/);
+  await page.waitForTimeout(300);
+  expect(await offset(pin("오타루 운하"))).toEqual(moved);
+  await canvas.getByRole("button", { name: "다시 맞추기" }).click();
+  for (const name of located) await expect.poll(() => inside(pin(name))).toBe(true);
+  expect(await zoom()).toBeCloseTo(zoomBefore, 1);
+
+  // Pressing a pin selects its row and scrolls the list to it.
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await expect(row("삼각시장 아침 해산물")).not.toBeInViewport();
+  await pin("삼각시장").click();
+  await expect(row("삼각시장 아침 해산물")).toHaveAttribute("data-map-selected", "true");
+  await expect(row("삼각시장 아침 해산물")).toBeInViewport({ ratio: 1 });
+  await expect(pin("삼각시장")).toHaveAttribute("aria-pressed", "true");
+
+  // A linked place without coordinates is fixed from its row and the editor returns to the same day and schedule.
+  await row("사카이마치 거리 산책").getByRole("link", { name: "사카이마치 거리 위치 등록" }).click();
+  const editor = page.getByRole("dialog", { name: "장소 위치 등록" });
+  await editor.getByLabel("위도").fill("43.19456");
+  await editor.getByLabel("경도").fill("141.00183");
+  await capture("day-map-place-edit-1440");
+  await editor.getByRole("button", { name: "장소 저장" }).click();
+  await expect(editor).toHaveCount(0);
+  await expect(page).toHaveURL(/itinerary\?date=2027-02-19&selected=[0-9a-f-]+#schedule-[0-9a-f-]+$/);
+  await expect(page.locator("button.kioku-map-pin")).toHaveCount(4, { timeout: 12000 });
+  await expect(pin("사카이마치 거리")).toHaveText("3");
+  await expect(pin("사카이마치 거리")).toHaveAttribute("aria-pressed", "true");
+  await expect(row("사카이마치 거리 산책")).toHaveAttribute("data-map-selected", "true");
+  await expect(row("사카이마치 거리 산책")).toBeInViewport();
+  await expect(page.getByText("좌표 없음", { exact: true })).toHaveCount(3);
+  // Two of the stops are now consecutive and located, so the visit-order line is drawn.
+  await expect(dayMap).toContainText("점선은 방문 순서예요.");
+  await row("유리 공방 구경").getByRole("link", { name: "유리 공방 구경 다른 장소 검색" }).click();
+  await expect(page.getByRole("heading", { name: "일정 수정" })).toBeVisible();
+  await page.goBack();
+  await expect(page.locator("button.kioku-map-pin")).toHaveCount(4, { timeout: 12000 });
+
+  // Changing the date frames the new day: one located place opens at street level, none shows guidance instead of a map.
+  await page.locator(".editorial-date-nav").getByRole("link", { name: "2027. 2. 18." }).click();
+  await expect(page.locator("#schedule-title")).toContainText("Day 2");
+  await expect(page.locator("button.kioku-map-pin")).toHaveCount(1);
+  await expect(pin("니조 시장")).toHaveText("1");
+  await expect.poll(zoom).toBeGreaterThanOrEqual(15.5);
+  await expect(row("시계탑 들르기").getByText("좌표 없음", { exact: true })).toBeVisible();
+  await capture("day-map-one-place-1440");
+  await page.locator(".editorial-date-nav").getByRole("link", { name: "2027. 2. 20." }).click();
+  await expect(page.locator("#schedule-title")).toContainText("Day 4");
+  await expect(dayMap).toContainText("이날 일정에 연결된 장소에 좌표가 없어 지도에 표시할 수 없어요.");
+  await expect(canvas).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "시로이 고이비토 파크" })).toBeVisible();
+  await capture("day-map-no-coordinates-1440");
+  await page.locator(".editorial-date-nav").getByRole("link", { name: "2027. 2. 21." }).click();
+  await expect(dayMap).toContainText("일정을 추가하면 이날의 지도를 볼 수 있어요.");
+  await page.locator(".editorial-date-nav").getByRole("link", { name: "2027. 2. 17." }).click();
+  await expect(page.locator("button.kioku-map-pin")).toHaveCount(2, { timeout: 12000 });
+  await expect(dayMap).toContainText("점선은 방문 순서예요.");
+
+  // Tablet width keeps the schedule and map side by side with the day cards across the top.
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await page.goto(`${trip}/itinerary?date=2027-02-19`);
+  await expect(page.locator("button.kioku-map-pin")).toHaveCount(4, { timeout: 12000 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(1024);
+  await capture("day-map-otaru-1024");
+
+  // Phones: the map opens and closes above the schedule and keeps the date, selection and list position.
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: width === 320 ? 640 : 844 });
+    await page.evaluate(() => { try { localStorage.removeItem("kioku.dayMap.open"); } catch { /* unavailable */ } });
+    await page.goto(`${trip}/itinerary?date=2027-02-19`);
+    const toggle = page.getByRole("button", { name: "지도 펼치기" });
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(canvas).toHaveCount(0);
+    await expect(dayMap).toContainText("지도 핀 4곳 · 위치 미등록 일정 3개");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    await capture(`day-map-closed-${width}`);
+    await row("오르골당 본관").getByRole("button", { name: /오르골당 본관 지도에서 보기$/ }).click();
+    await expect(row("오르골당 본관")).toHaveAttribute("data-map-selected", "true");
+    // The list is read below the map and above the bottom tabs.
+    const readable = async (target: ReturnType<typeof row>) => {
+      const box = (await target.boundingBox())!;
+      const dock = (await dayMap.boundingBox())!;
+      const tabs = (await page.getByRole("navigation", { name: "여행 바로가기" }).boundingBox())!;
+      // A row taller than the space left starts right under the map.
+      const room = tabs.y - dock.y - dock.height;
+      return box.y >= dock.y + dock.height - 1 && box.y + Math.min(box.height, room - 12) <= tabs.y + 1;
+    };
+    const below = async (target: ReturnType<typeof row>) =>
+      Math.round((await target.boundingBox())!.y - (await dayMap.boundingBox())!.y - (await dayMap.boundingBox())!.height);
+    await row("오르골당 본관").evaluate((node) => node.scrollIntoView({ block: "center" }));
+    expect(await readable(row("오르골당 본관"))).toBe(true);
+    const gap = await below(row("오르골당 본관"));
+    await toggle.click();
+    await expect(page.getByRole("button", { name: "지도 접기" })).toHaveAttribute("aria-expanded", "true");
+    await expect(page.locator("button.kioku-map-pin")).toHaveCount(4, { timeout: 12000 });
+    await expect(pin("오타루 오르골당 본관")).toHaveAttribute("aria-pressed", "true");
+    for (const name of located) await expect.poll(() => inside(pin(name))).toBe(true);
+    // The selected row keeps its place under the opened map, moving up only as far as needed to stay above the tabs.
+    await expect.poll(() => readable(row("오르골당 본관"))).toBe(true);
+    expect(await below(row("오르골당 본관"))).toBeLessThanOrEqual(gap + 1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    await capture(`day-map-open-${width}`);
+
+    // The pin brings its row out from under the map and above the bottom tabs.
+    await pin("오타루 운하").click();
+    const canal = row("오타루 운하 야경");
+    await expect(canal).toHaveAttribute("data-map-selected", "true");
+    await expect.poll(() => readable(canal)).toBe(true);
+    await capture(`day-map-pin-row-${width}`);
+
+    const zoomOpen = await zoom();
+    const canalGap = await below(canal);
+    await page.getByRole("button", { name: "지도 접기" }).click();
+    await expect(canvas).toBeHidden();
+    await expect(canal).toHaveAttribute("data-map-selected", "true");
+    await expect.poll(() => readable(canal)).toBe(true);
+    await capture(`day-map-collapsed-${width}`);
+    await page.getByRole("button", { name: "지도 펼치기" }).click();
+    await expect(pin("오타루 운하")).toHaveAttribute("aria-pressed", "true");
+    expect(await zoom()).toBe(zoomOpen);
+    await expect.poll(() => readable(canal)).toBe(true);
+    expect(Math.abs(await below(canal) - canalGap)).toBeLessThanOrEqual(16);
+    await expect(page).toHaveURL(/date=2027-02-19$/);
+
+    // The open map follows a date change and is remembered on this device.
+    await page.locator(".editorial-date-nav").getByRole("link", { name: "2027. 2. 18." }).click();
+    await expect(page.locator("#schedule-title")).toContainText("Day 2");
+    await expect(page.getByRole("button", { name: "지도 접기" })).toBeVisible();
+    await expect(page.locator("button.kioku-map-pin")).toHaveCount(1, { timeout: 12000 });
+    await page.reload();
+    await expect(page.getByRole("button", { name: "지도 접기" })).toBeVisible();
+    await expect(page.locator("button.kioku-map-pin")).toHaveCount(1, { timeout: 12000 });
+  }
+});
+
 // Opt-in timing run for the day itinerary map. Set KIOKU_DAY_MAP_PERF to a JSONL output path; it is skipped otherwise.
 // The same steps run against the separate map page (before) and the combined day view (after) so results compare directly.
 test("perf day itinerary and map timings", async ({ page }) => {
@@ -2409,6 +2657,8 @@ test("perf day itinerary and map timings", async ({ page }) => {
   const live = process.env.PLAYWRIGHT_LIVE_MAP === "1";
   if (!live) await page.route(mapStyle, (route) => route.fulfill({ json: testStyle, headers: { "access-control-allow-origin": "*" } }));
   await page.addInitScript(() => {
+    // Every measured load starts with the phone map closed, as on a first visit.
+    try { localStorage.removeItem("kioku.dayMap.open"); } catch { /* unavailable */ }
     const marks: Record<string, number> = {};
     Object.defineProperty(window, "kiokuMarks", { value: marks });
     const mark = (key: string) => { if (!(key in marks)) marks[key] = performance.now(); };
