@@ -2755,6 +2755,114 @@ test("shared guide shows only the selected day's pins in the owner preview and b
   }
 });
 
+test("trip overview summarizes five days, opens one day with its map and returns to all days", async ({ page }) => {
+  test.setTimeout(150_000);
+  const { trip } = await seedOtaruTrip("오타루 전체 일정 수첩");
+  if (process.env.PLAYWRIGHT_LIVE_MAP !== "1") {
+    await page.route(mapStyle, (route) => route.fulfill({ json: testStyle, headers: { "access-control-allow-origin": "*" } }));
+  }
+  const capture = async (name: string) => {
+    if (!process.env.KIOKU_UI_SCREENSHOTS) return;
+    await page.evaluate(() => document.fonts.ready);
+    await page.screenshot({ path: `${process.env.KIOKU_UI_SCREENSHOTS}/${name}.png`, animations: "disabled" });
+  };
+  await page.goto("/auth/confirm?type=email&token_hash=local-fixture-link");
+  const summaries = page.getByRole("list", { name: "날짜별 요약" });
+  const summary = (day: number) => summaries.getByRole("link", { name: new RegExp(`^Day ${day} · `) });
+  const strip = page.getByRole("navigation", { name: "전체 일정 날짜" });
+  const stripDay = (day: number) => strip.getByRole("link", { name: new RegExp(`^Day ${day} · `) });
+  const pins = page.locator("button.kioku-map-pin");
+  const pin = (label: string) => page.getByRole("button", { name: `지도 핀: ${label}` });
+  const dayMap = page.getByRole("region", { name: "이날의 지도" });
+  const row = (title: string) => page.locator("[data-schedule-id]").filter({ has: page.getByRole("heading", { name: title, exact: true }) });
+
+  // All five days at a glance: region (when an address names a city), main stops, moves and counts.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`${trip}/itinerary?date=2027-02-17`);
+  await page.getByRole("navigation", { name: "일정 분류" }).getByRole("link", { name: "전체 일정" }).click();
+  await expect(page).toHaveURL(/view=all$/);
+  await expect(summaries.getByRole("listitem")).toHaveCount(5);
+  await expect(summary(1)).toContainText("札幌");
+  await expect(summary(1)).toContainText("신치토세 공항 도착");
+  await expect(summary(1)).toContainText("일정 3개 · 지도 핀 2곳");
+  await expect(summary(2)).toContainText("니조 시장 아침");
+  await expect(summary(3).locator(".overview-region")).toHaveText("오타루");
+  await expect(summary(3).locator(".overview-highlights > span")).toHaveText(["삼각시장 아침 해산물", "사카이마치 거리 산책", "유리 공방 구경"]);
+  await expect(summary(3).locator(".overview-moves")).toHaveText("오타루역 도착 → 삿포로로 돌아가기");
+  await expect(summary(3)).toContainText("일정 8개 · 지도 핀 3곳");
+  await expect(summary(4).locator(".overview-region")).toHaveCount(0);
+  await expect(summary(4)).toContainText("일정 2개");
+  await expect(summary(4)).not.toContainText("지도 핀");
+  await expect(summary(5)).toContainText("일정 없음");
+  await expect(page.getByRole("region", { name: "장소 지도" })).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(1440);
+  await capture("overview-1440");
+
+  // Opening a day shows its schedule and frames its map; other days' pins never appear.
+  await summary(3).click();
+  await expect(page).toHaveURL(/date=2027-02-19&view=all&day=2027-02-19$/);
+  await expect(stripDay(3)).toHaveAttribute("aria-current", "date");
+  await expect(page.getByRole("heading", { name: "Day 3 · 2027. 2. 19." })).toBeVisible();
+  await expect(page.locator("[data-schedule-id]")).toHaveCount(8);
+  await expect(pins).toHaveCount(3, { timeout: 12000 });
+  for (const [label, number] of [["삼각시장", "2"], ["오타루 오르골당 본관", "5"], ["오타루 운하", "7"]]) await expect(pin(label)).toHaveText(number);
+  await expect(pin("오도리 공원")).toHaveCount(0);
+  await row("오르골당 본관").getByRole("heading").click();
+  await expect(pin("오타루 오르골당 본관")).toHaveAttribute("aria-pressed", "true");
+  await capture("overview-day3-1440");
+
+  // A day without coordinates keeps its schedule and explains the missing map.
+  await stripDay(4).click();
+  await expect(page.getByRole("heading", { name: "Day 4 · 2027. 2. 20." })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "시로이 고이비토 파크" })).toBeVisible();
+  await expect(dayMap).toContainText("이날 일정에 연결된 장소에 좌표가 없어 지도에 표시할 수 없어요.");
+  await expect(pins).toHaveCount(0);
+  await capture("overview-day4-1440");
+  await stripDay(1).click();
+  await expect(pins).toHaveCount(2, { timeout: 12000 });
+  await expect(dayMap).toContainText("점선은 방문 순서예요.");
+  await stripDay(2).click();
+  await expect(pins).toHaveCount(1, { timeout: 12000 });
+  await expect.poll(async () => Number(await dayMap.locator(".place-map-viewport").getAttribute("data-map-zoom"))).toBeGreaterThanOrEqual(15.5);
+
+  // Back to all days.
+  await page.getByRole("link", { name: "전체 보기" }).click();
+  await expect(page).toHaveURL(/view=all$/);
+  await expect(summaries.getByRole("listitem")).toHaveCount(5);
+  await expect(strip).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "장소 지도" })).toHaveCount(0);
+
+  // Phones: the selected day is fully visible in the day row, also for the last day of the trip.
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.evaluate(() => { try { localStorage.removeItem("kioku.dayMap.open"); } catch { /* unavailable */ } });
+    const fullyVisible = async (day: number) => {
+      const [frame, card] = [(await strip.boundingBox())!, (await stripDay(day).boundingBox())!];
+      return card.x >= frame.x - 0.5 && card.x + card.width <= frame.x + frame.width + 0.5 && card.x >= 0 && card.x + card.width <= width;
+    };
+    await page.goto(`${trip}/itinerary?date=2027-02-21&view=all&day=2027-02-21`);
+    await expect(stripDay(5)).toHaveAttribute("aria-current", "date");
+    expect(await fullyVisible(5)).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    await capture(`overview-day5-${width}`);
+    await stripDay(3).click();
+    await expect(stripDay(3)).toHaveAttribute("aria-current", "date");
+    expect(await fullyVisible(3)).toBe(true);
+    await page.getByRole("button", { name: "지도 펼치기" }).click();
+    await expect(pins).toHaveCount(3, { timeout: 12000 });
+    await capture(`overview-day3-${width}`);
+    await stripDay(4).click();
+    await expect(page.getByRole("heading", { name: "시로이 고이비토 파크" })).toBeVisible();
+    expect(await fullyVisible(4)).toBe(true);
+    await expect(dayMap).toContainText("좌표가 없어 지도에 표시할 수 없어요");
+    await expect(pins).toHaveCount(0);
+    await page.getByRole("link", { name: "전체 보기" }).click();
+    await expect(summaries.getByRole("listitem")).toHaveCount(5);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    await capture(`overview-${width}`);
+  }
+});
+
 // Opt-in timing run for the day itinerary map. Set KIOKU_DAY_MAP_PERF to a JSONL output path; it is skipped otherwise.
 // The same steps run against the separate map page (before) and the combined day view (after) so results compare directly.
 test("perf day itinerary and map timings", async ({ page }) => {

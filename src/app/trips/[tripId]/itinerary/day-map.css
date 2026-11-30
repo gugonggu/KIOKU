@@ -88,3 +88,45 @@
   .editorial-itinerary-grid[data-day-map-grid] > .editorial-timeline-column { grid-column: 2; grid-row: 1; }
   .day-map { grid-column: 3; grid-row: 1; }
 }
+
+/* v1.2 trip overview: each day at a glance, then one day's schedule and map together. */
+.itinerary-overview { display: grid; gap: 16px; min-width: 0; }
+.overview-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+.overview-heading h2 { font-family: var(--ed-serif); font-size: 1.4rem; }
+.overview-back { gap: 6px; }
+.overview-days { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 10px; min-width: 0; }
+.overview-days > [role="listitem"] { display: grid; min-width: 0; }
+.overview-day {
+  display: grid; align-content: start; gap: 6px; min-width: 0; min-height: 44px; padding: 12px 13px;
+  border: 1px solid var(--ed-line); border-radius: 13px; background: #fcf9f4; box-shadow: var(--ed-shadow); overflow-wrap: anywhere;
+}
+.overview-day:hover { background: #eef0e8; }
+.overview-day[aria-current="date"] { background: var(--ed-sage); border-color: #829983; color: #254936; }
+.overview-day-head { display: flex; align-items: baseline; gap: 8px; }
+.overview-day-head strong { font-weight: 750; white-space: nowrap; }
+.overview-day-head time { color: #525c51; font-size: .84rem; white-space: nowrap; }
+.overview-region { display: inline-flex; align-items: center; gap: 4px; justify-self: start; padding: 1px 8px; border-radius: 999px; background: var(--ed-peach); color: #513c30; font-size: .76rem; font-weight: 650; }
+.overview-region svg { flex: none; }
+.overview-day-body { display: grid; gap: 4px; min-width: 0; }
+.overview-highlights { display: grid; gap: 2px; font-size: .88rem; }
+.overview-highlights > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.overview-highlights > span::before { content: "· "; color: var(--color-muted-ink); }
+.overview-moves { display: flex; align-items: center; gap: 5px; min-width: 0; color: #3f6150; font-size: .8rem; }
+.overview-moves svg { flex: none; }
+.overview-moves > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.overview-outside { display: grid; gap: 8px; }
+.overview-outside h3 { font-size: 1rem; font-weight: 750; }
+/* Once a day is open, the summaries shrink to a scrolling row of day buttons. */
+.overview-strip { scroll-padding-inline: 8px; }
+.overview-strip .overview-day { flex: 0 0 132px; gap: 3px; padding: 8px 10px; }
+.overview-strip .overview-day-body { display: none; }
+.overview-strip .day-summary { font-size: .72rem; }
+.overview-detail { display: grid; gap: 14px; min-width: 0; align-items: start; }
+.overview-detail .editorial-timeline-heading h3 { font-size: 1.15rem; font-weight: 750; }
+.overview-detail .editorial-timeline-heading > .quiet-link { flex: none; align-self: start; font-size: .84rem; }
+
+@media (min-width: 840px) {
+  .overview-detail { grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 22px; }
+  .overview-detail > .editorial-timeline-column { grid-column: 1; grid-row: 1; }
+  .overview-detail > .day-map { grid-column: 2; grid-row: 1; }
+}
