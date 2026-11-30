@@ -1,12 +1,13 @@
 import { ArrowRight, CalendarDays, MapPin, Navigation, NotebookPen, Ticket } from "lucide-react";
 import { Cover } from "@/components/cover";
 import { dateLabel, japanDate } from "@/lib/trip-details";
+import { dayMapPlan } from "@/lib/trip-day-map";
 import { directionsUrl } from "@/lib/trip-places";
 import { planDay } from "@/lib/trip-plan";
 import type { SharedBooking, SharedPlace, SharedTrip } from "@/lib/trip-share-types";
 import { BookingBadge, BookingKindLabel } from "../trips/[tripId]/bookings/booking-card";
 import { dayNumber, timeLabel, tripDays } from "../trips/[tripId]/editorial";
-import { SharedMap } from "./shared-map";
+import { SharedDayMap } from "./shared-day-map";
 import { SharedSectionLink } from "./shared-section-link";
 
 function clock(date?: string | null, time?: string | null) {
@@ -64,10 +65,17 @@ export function SharedGuide({ trip, requested, href, preserveFragment = false }:
 }) {
   const { date, today, dates } = datesFor(trip, requested);
   const entries = trip.schedule.filter((item) => item.date === date);
+  // Shared places carry no id; the same name, address and position is one place. Only the selected day's places are used.
+  const placeKey = (place: SharedPlace) => JSON.stringify([place.name, place.address, place.latitude, place.longitude]);
   const dayPlaces = new Map<string, SharedPlace>();
-  for (const { place } of entries) {
-    if (place) dayPlaces.set(JSON.stringify([place.name, place.address, place.latitude, place.longitude]), place);
-  }
+  for (const { place } of entries) if (place) dayPlaces.set(placeKey(place), place);
+  const day = dayMapPlan(entries.map((entry, index) => ({ id: String(index), place_id: entry.place ? placeKey(entry.place) : null })),
+    [...dayPlaces].map(([id, place]) => ({ id, ...place, address_ja: null })));
+  const stopNumbers = new Map(day.stops.map(({ scheduleId, number }) => [Number(scheduleId), number]));
+  const firstNumbers = new Map<string, number>();
+  for (const stop of day.stops) if (!firstNumbers.has(stop.placeId)) firstNumbers.set(stop.placeId, stop.number);
+  const unlocated = day.stops.filter(({ located }, index, stops) => !located
+    && stops.findIndex(({ placeId }) => placeId === stops[index].placeId) === index).length;
   const winter = /삿포로|홋카이도|札幌|北海道|sapporo|hokkaido/i.test(trip.destination);
   return <div className="editorial-page editorial-overview shared-guide">
     <article className="editorial-hero" id="guide-home">
@@ -98,7 +106,10 @@ export function SharedGuide({ trip, requested, href, preserveFragment = false }:
           <span className="editorial-entry-icon"><NotebookPen size={19} aria-hidden /></span>
           <div className="editorial-entry-copy">
             <h3>{entry.title}</h3>
-            {entry.place && <><p className="plan-meta">{entry.place.name}{entry.place.address && " · " + entry.place.address}</p>
+            {entry.place && <><p className="plan-meta shared-entry-place">
+              {stopNumbers.has(index) && <span className="place-number" aria-label={`방문 ${stopNumbers.get(index)}`}
+                data-empty={day.stops.find(({ scheduleId }) => scheduleId === String(index))?.located ? undefined : "true"}>{stopNumbers.get(index)}</span>}
+              <span>{entry.place.name}{entry.place.address && " · " + entry.place.address}</span></p>
               <Directions place={entry.place} /></>}
             {entry.note && <p className="plan-notes">{entry.note}</p>}
           </div>
@@ -107,22 +118,32 @@ export function SharedGuide({ trip, requested, href, preserveFragment = false }:
     </section>
     <section id="guide-places" className="editorial-section">
       <h2 tabIndex={preserveFragment ? -1 : undefined}>장소와 지도</h2>
-      {date && <section aria-labelledby="shared-day-places" className="editorial-section">
-        <h3 id="shared-day-places">이날 방문 장소</h3>
-        {dayPlaces.size ? <ul className="places-cards">{[...dayPlaces].map(([key, place]) =>
-          <li key={key} className="editorial-paper shared-place">
-            <strong>{place.name}</strong>{place.address && <p className="plan-meta">{place.address}</p>}
-            <Directions place={place} />
-          </li>)}</ul> : <p className="plan-empty">이 날짜에 일정과 연결된 장소가 없어요.</p>}
+      {date && <section aria-labelledby="shared-day-places" className="editorial-section shared-day">
+        <h3 id="shared-day-places">이날 방문 장소 <span className="plan-meta">{dateLabel(date)}</span></h3>
+        <div className="shared-places">
+          {/* Keyed by date so a new day never shows the previous day's pins. */}
+          <SharedDayMap key={date} date={date} pins={day.pins} route={day.route} unlocated={unlocated} />
+          {dayPlaces.size ? <ul className="places-cards">{[...dayPlaces].map(([key, place]) => {
+            const number = firstNumbers.get(key);
+            const pinned = day.pins.some(({ id }) => id === key);
+            return <li key={key} className="editorial-paper shared-place">
+              <strong className="shared-place-name">{number && <span className="place-number" aria-label={`방문 ${number}`}
+                data-empty={pinned ? undefined : "true"}>{number}</span>}{place.name}</strong>
+              {place.address && <p className="plan-meta">{place.address}</p>}
+              {!pinned && <p className="plan-meta">좌표 없음 · 지도에 표시되지 않아요</p>}
+              <Directions place={place} />
+            </li>;
+          })}</ul> : <p className="plan-empty">이 날짜에 일정과 연결된 장소가 없어요.</p>}
+        </div>
       </section>}
-      {trip.places.length ? <div className="shared-places">
-        <SharedMap places={trip.places} />
+      {trip.places.length ? <details className="shared-all-places">
+        <summary className="quiet-link">여행 전체 장소 {trip.places.length}곳</summary>
         <ol className="places-cards">{trip.places.map((place, index) => <li key={index} className="editorial-paper shared-place">
-          <strong>{index + 1}. {place.name}</strong>
+          <strong>{place.name}</strong>
           <p className="plan-meta">{place.address ?? "주소 미입력"}</p>
           <Directions place={place} />
         </li>)}</ol>
-      </div> : <p className="plan-empty">저장된 장소가 없어요.</p>}
+      </details> : <p className="plan-empty">저장된 장소가 없어요.</p>}
     </section>
     {trip.bookings && <section id="guide-bookings" className="editorial-section">
       <h2 tabIndex={preserveFragment ? -1 : undefined}>예약 일정</h2>

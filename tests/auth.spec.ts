@@ -2646,6 +2646,115 @@ test("day itinerary map links the Otaru day schedule and its pins on desktop and
   }
 });
 
+test("shared guide shows only the selected day's pins in the owner preview and both guest links", async ({ page, browser }) => {
+  test.setTimeout(180_000);
+  const { trip } = await seedOtaruTrip("오타루 동행 지도 수첩");
+  const live = process.env.PLAYWRIGHT_LIVE_MAP === "1";
+  const stubMap = (tab: typeof page) => tab.route(mapStyle, (route) => live ? route.continue()
+    : route.fulfill({ json: testStyle, headers: { "access-control-allow-origin": "*" } }));
+  const capture = async (tab: typeof page, name: string) => {
+    if (!process.env.KIOKU_UI_SCREENSHOTS) return;
+    await tab.evaluate(() => document.fonts.ready);
+    await tab.screenshot({ path: `${process.env.KIOKU_UI_SCREENSHOTS}/${name}.png`, animations: "disabled" });
+  };
+  const otaru = ["삼각시장", "오타루 오르골당 본관", "오타루 운하"];
+  const elsewhere = ["오도리 공원", "삿포로 TV 타워", "니조 시장"];
+
+  // Checks one date of the guide: its schedule, its pins (and no other day's pins), and how the map is framed.
+  async function checkDay(tab: typeof page, day: 1 | 2 | 3 | 4 | 5, name: string) {
+    const days = tab.getByRole("navigation", { name: "공유 일정 날짜" });
+    await expect(days.getByRole("link", { name: new RegExp(`Day ${day}`) })).toHaveAttribute("aria-current", "date");
+    const pins = tab.locator("button.kioku-map-pin");
+    const pin = (label: string) => tab.getByRole("button", { name: `지도 핀: ${label}` });
+    const places = tab.getByRole("region", { name: /이날 방문 장소/ });
+    const viewport = places.locator(".place-map-viewport");
+    const inside = async (label: string) => {
+      const [frame, box] = [(await viewport.boundingBox())!, (await pin(label).boundingBox())!];
+      return box.x >= frame.x && box.y >= frame.y && box.x + box.width <= frame.x + frame.width && box.y + box.height <= frame.y + frame.height;
+    };
+    if (day === 3) {
+      await expect(tab.getByRole("heading", { name: "삼각시장 아침 해산물" })).toBeVisible();
+      await expect(pins).toHaveCount(3, { timeout: 12000 });
+      for (const [label, number] of [["삼각시장", "2"], ["오타루 오르골당 본관", "5"], ["오타루 운하", "7"]]) {
+        await expect(pin(label)).toHaveText(number);
+        await expect.poll(() => inside(label)).toBe(true);
+      }
+      for (const label of elsewhere) await expect(pin(label)).toHaveCount(0);
+      await expect.poll(async () => Number(await viewport.getAttribute("data-map-zoom"))).toBeGreaterThan(13);
+      await expect(places).toContainText("좌표가 없는 장소 4곳은 목록에서 확인하세요.");
+      await expect(places.getByText("좌표 없음 · 지도에 표시되지 않아요")).toHaveCount(4);
+      await expect(tab.locator(".shared-entry-place .place-number")).toHaveText(["1", "2", "3", "4", "5", "6", "7"]);
+    } else if (day === 4) {
+      await expect(tab.getByRole("heading", { name: "시로이 고이비토 파크" })).toBeVisible();
+      await expect(tab.getByRole("heading", { name: "모이와산 야경" })).toBeVisible();
+      await expect(places.getByRole("status")).toContainText("이 날짜에는 지도에 표시할 좌표가 없어요.");
+      await expect(tab.getByRole("region", { name: "장소 지도" })).toHaveCount(0);
+      await expect(pins).toHaveCount(0);
+    } else if (day === 1) {
+      await expect(pins).toHaveCount(2, { timeout: 12000 });
+      await expect(pin("오도리 공원")).toHaveText("1");
+      await expect(pin("삿포로 TV 타워")).toHaveText("2");
+      for (const label of otaru) await expect(pin(label)).toHaveCount(0);
+      await expect(places).toContainText("점선은 방문 순서예요.");
+    } else if (day === 2) {
+      await expect(pins).toHaveCount(1, { timeout: 12000 });
+      await expect(pin("니조 시장")).toBeVisible();
+      await expect.poll(async () => Number(await viewport.getAttribute("data-map-zoom"))).toBeGreaterThanOrEqual(15.5);
+    }
+    expect(await tab.evaluate(() => document.documentElement.scrollWidth)).toBe(await tab.evaluate(() => innerWidth));
+    if (process.env.KIOKU_UI_SCREENSHOTS) await places.scrollIntoViewIfNeeded();
+    await capture(tab, `${name}-day${day}`);
+  }
+  async function goDay(tab: typeof page, day: number) {
+    await tab.getByRole("navigation", { name: "공유 일정 날짜" }).getByRole("link", { name: new RegExp(`Day ${day}`) }).click();
+  }
+  // Day 3 → 4 (no coordinates) → 3 → 1 → 2 → 3: the map follows each date and nothing carries over.
+  async function roundTrip(tab: typeof page, name: string) {
+    await checkDay(tab, 3, name);
+    for (const day of [4, 3, 1, 2, 3] as const) {
+      await goDay(tab, day);
+      await checkDay(tab, day, name);
+    }
+  }
+
+  await stubMap(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/auth/confirm?type=email&token_hash=local-fixture-link");
+  await page.goto(`${trip}/share?preview=1&date=2027-02-19`);
+  await roundTrip(page, "shared-preview-1440");
+
+  await page.goto(`${trip}/share`);
+  await page.getByRole("button", { name: "링크 공유 켜기" }).click();
+  await expect(page.getByText("공유 중", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "링크 확인" }).click();
+  const link = await page.getByRole("textbox", { name: "동행자 공유 링크" }).inputValue();
+  const token = new URL(link).pathname.split("/").at(-1)!;
+
+  // A signed-out guest on the path link, desktop and phone.
+  const guest = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  try {
+    await stubMap(guest);
+    await guest.goto(`${link}/day/2027-02-19`);
+    await roundTrip(guest, "shared-guest-1440");
+    await guest.setViewportSize({ width: 390, height: 844 });
+    await guest.goto(`${link}/day/2027-02-19`);
+    await roundTrip(guest, "shared-guest-390");
+  } finally {
+    await guest.close();
+  }
+
+  // The fragment link keeps the token out of the request path and walks the same dates.
+  const fragment = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  try {
+    await stubMap(fragment);
+    await fragment.goto(`${appUrl}/s?date=2027-02-19#${token}`);
+    await roundTrip(fragment, "shared-fragment-390");
+    expect(new URL(fragment.url()).hash).toBe("#" + token);
+  } finally {
+    await fragment.close();
+  }
+});
+
 // Opt-in timing run for the day itinerary map. Set KIOKU_DAY_MAP_PERF to a JSONL output path; it is skipped otherwise.
 // The same steps run against the separate map page (before) and the combined day view (after) so results compare directly.
 test("perf day itinerary and map timings", async ({ page }) => {

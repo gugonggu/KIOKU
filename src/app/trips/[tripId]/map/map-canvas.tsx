@@ -13,6 +13,8 @@ const styleUrl = "https://tiles.openfreemap.org/styles/liberty";
 /** How the map frames pins: the default suits a whole trip; a day view frames a few nearby stops. */
 export type MapFit = { single: number; max: number; padding: number };
 const tripFit: MapFit = { single: 13, max: 13, padding: 44 };
+/** A day's stops are close together: frame them at street level rather than at the whole-trip scale. */
+export const dayMapFit: MapFit = { single: 16, max: 16, padding: 56 };
 
 export function MapCanvas({ pins, selected, highlighted, onSelect, showLocation = true, onPick, route, start, fitKey, fitting = tripFit,
   reveal = false, refitLabel }: {
