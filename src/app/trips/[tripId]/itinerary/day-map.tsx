@@ -4,7 +4,7 @@ import { ChevronDown, Map as MapIcon, MapPinOff } from "lucide-react";
 import Link from "next/link";
 import { createContext, useContext, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { DayPin, DayStop, GeoPoint } from "@/lib/trip-day-map";
-import { MapCanvas, type MapFit } from "../map/map-canvas";
+import { dayMapFit, MapCanvas } from "../map/map-canvas";
 
 type DayMapValue = {
   stops: ReadonlyMap<string, DayStop>;
@@ -129,8 +129,6 @@ function subscribeOpen(notify: () => void) {
   return () => { openListeners.delete(notify); };
 }
 
-// A day's stops are close together: frame them at street level rather than at the whole-trip scale.
-const dayFit: MapFit = { single: 16, max: 16, padding: 56 };
 
 export function DayMapPanel({ date, pins, route, unlocated, linked, scheduled, placesHref }: {
   date: string; pins: DayPin[]; route: GeoPoint[][]; unlocated: number; linked: number; scheduled: number; placesHref: string;
@@ -164,7 +162,7 @@ export function DayMapPanel({ date, pins, route, unlocated, linked, scheduled, p
     <div id="day-map-body" className="day-map-body">
       {pins.length ? <>
         {mounted ? <MapCanvas pins={pins} route={route} selected={selectedStop?.placeId} highlighted={highlightedStop?.placeId}
-          onSelect={(placeId) => map?.choosePlace(placeId)} fitKey={fitKey} fitting={dayFit} reveal refitLabel="다시 맞추기" />
+          onSelect={(placeId) => map?.choosePlace(placeId)} fitKey={fitKey} fitting={dayMapFit} reveal refitLabel="다시 맞추기" />
           : <div className="day-map-placeholder" aria-hidden />}
         <p className="plan-meta day-map-legend">
           {route.length ? "점선은 방문 순서예요." : "핀 번호는 이날 방문 순서예요."} 실제 이동 경로는 일정의 길찾기에서 확인하세요.
