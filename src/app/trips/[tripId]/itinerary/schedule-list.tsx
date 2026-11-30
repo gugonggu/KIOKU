@@ -1,6 +1,6 @@
 "use client";
 
-import { EllipsisVertical, Footprints, MapPin, NotebookPen, Pencil, ChevronUp, ChevronDown, GripVertical, Ticket } from "lucide-react";
+import { EllipsisVertical, Footprints, MapPin, MapPinOff, Navigation, NotebookPen, Pencil, ChevronUp, ChevronDown, GripVertical, Ticket } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useActionState, useState, useTransition } from "react";
@@ -14,9 +14,10 @@ import { BookingBadge } from "../bookings/booking-card";
 import { mapHref } from "../map/links";
 import { bookingsHref } from "../bookings/links";
 import { changePlacement, reorderItinerary } from "./actions";
+import { useDayMap } from "./day-map";
 import { saveVisit } from "../memory/actions";
 import { ArchiveButton } from "./forms";
-import { itineraryHref } from "./links";
+import { itineraryHref, itineraryPlaceHref } from "./links";
 
 type Place = { id: string; name: string; address: string | null };
 const versionOf = (item: PlanSchedule) => ({ id: item.id, revision: item.revision });
@@ -33,9 +34,16 @@ function ScheduleVisit({ tripId, item, status }: { tripId: string; item: PlanSch
   </details>;
 }
 
-export function ScheduleList({ items, tripId, date, places, bookings, visits, candidate = false, showDates = false }: {
+// Clicks on these controls keep their own action instead of selecting the row on the map.
+const ownAction = "a, button, summary, details, input, select, textarea, label, form";
+
+export function ScheduleList({ items, tripId, date, places, bookings, visits, candidate = false, showDates = false, dayMap = false }: {
   items: PlanSchedule[]; tripId: string; date: string | null; places: Place[]; bookings: BookingSummary[]; visits?: Record<string, VisitStatus> | null; candidate?: boolean; showDates?: boolean;
+  /** Links the rows to the day's map: hover and focus highlight a pin, selection works both ways. */
+  dayMap?: boolean;
 }) {
+  const shared = useDayMap();
+  const map = dayMap ? shared : null;
   const router = useRouter();
   const [pending, transition] = useTransition();
   const [dragId, setDragId] = useState<string>();
@@ -74,7 +82,13 @@ export function ScheduleList({ items, tripId, date, places, bookings, visits, ca
         const Icon = item.kind === "MOVE" ? Footprints : item.kind === "PLACE" || place ? MapPin : NotebookPen;
         const placement = { ...versionOf(item), archivedDate: item.archived_date, candidate };
         const href = (mode: "edit" | "copy" | "move" | "restore" | "delete") => itineraryHref(tripId, date, mode, item.id, candidate);
+        const stop = map && place ? map.stops.get(item.id) : undefined;
+        const selected = Boolean(stop && map?.selected === item.id);
         return <li key={item.id} id={`schedule-${item.id}`} className="editorial-entry plan-entry" data-schedule-id={item.id}
+          data-map-selected={selected || undefined} data-map-highlighted={(stop && map?.highlighted === item.id) || undefined}
+          onMouseEnter={stop && (() => map?.highlight(item.id))} onMouseLeave={stop && (() => map?.highlight())}
+          onFocus={stop && (() => map?.highlight(item.id))}
+          onBlur={stop && ((event) => { if (!event.currentTarget.contains(event.relatedTarget)) map?.highlight(); })}
           onDragOver={(event) => {
             const source = rows.find((row) => row.id === dragId);
             if (source && source.id !== item.id && sameGroup(source, item)) {
@@ -92,12 +106,35 @@ export function ScheduleList({ items, tripId, date, places, bookings, visits, ca
             {showDates && item.local_date && <time dateTime={item.local_date}>{dateLabel(item.local_date)}</time>}
             <span className="editorial-time" data-mode={item.time_mode}>{timeLabel(item)}</span>
           </div>
-          <div className="editorial-entry-card">
+          <div className="editorial-entry-card" onClick={stop && ((event) => {
+            if (!(event.target as Element).closest(ownAction)) map?.select(item.id);
+          })}>
             <span className="editorial-entry-icon"><Icon size={20} aria-hidden /></span>
             <div className="editorial-entry-copy">
               <h3>{item.title}</h3>
               {candidate && item.archived_date && <p className="plan-meta">원래 날짜 {dateLabel(item.archived_date)}</p>}
-              {place && <Link className="editorial-place-link" aria-label="지도에서 장소 보기" href={mapHref(tripId, { place: place.id,
+              {place && stop && date ? <div className="day-map-stop">
+                <button type="button" className="editorial-place-link day-map-place" aria-pressed={selected}
+                  aria-label={`방문 ${stop.number} · ${place.name} ${stop.located ? "지도에서 보기" : "선택"}`} onClick={() => map?.select(item.id)}>
+                  <span className="place-number" data-empty={stop.located ? undefined : "true"} aria-hidden>{stop.number}</span>
+                  <span><strong>{place.name}</strong>
+                    {place.address && <span className="editorial-entry-address" title={place.address}>{place.address}</span>}
+                  </span>
+                </button>
+                {!stop.located && <p className="day-map-missing">
+                  <MapPinOff size={14} aria-hidden /><span title="좌표가 없어 지도에 표시되지 않아요">좌표 없음</span>
+                  <Link className="quiet-link" href={itineraryPlaceHref(tripId, date, item.id, place.id)} scroll={false}
+                    aria-label={`${place.name} 위치 등록`}>위치 등록</Link>
+                  <Link className="quiet-link" href={href("edit")} aria-label={`${item.title} 다른 장소 검색`}>다른 장소 검색</Link>
+                </p>}
+                {selected && <div className="day-map-actions">
+                  {stop.directions ? <a className="quiet-link" href={stop.directions} target="_blank" rel="noopener noreferrer"
+                    aria-label={`${place.name} Google Maps 길찾기`}><Navigation size={15} aria-hidden />길찾기</a>
+                    : <span className="plan-meta">길찾기를 열려면 주소나 좌표를 등록해 주세요.</span>}
+                  <Link className="quiet-link" href={mapHref(tripId, { place: place.id, date, filter: "date" })}
+                    aria-label={`${place.name} 장소 상세`}><MapPin size={15} aria-hidden />장소 상세</Link>
+                </div>}
+              </div> : place && <Link className="editorial-place-link" aria-label="지도에서 장소 보기" href={mapHref(tripId, { place: place.id,
                 date: item.local_date, filter: item.local_date ? "date" : "candidates" })}>
                 <MapPin size={14} aria-hidden /><span><strong>{place.name}</strong>
                   {place.address && <span className="editorial-entry-address" title={place.address}>{place.address}</span>}

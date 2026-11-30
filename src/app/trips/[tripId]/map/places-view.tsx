@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { dateLabel, type Trip } from "@/lib/trip-details";
 import { directionsUrl, filterPlaces, searchPlaces, type PlaceFilter } from "@/lib/trip-places";
 import { sortSchedule } from "@/lib/trip-plan";
+import { firstVisitNumbers, visitOrderRoute } from "@/lib/trip-day-map";
 import type { PlaceVisit, PlanPlace } from "@/lib/trip-plan-data";
 import { DayCards, timeLabel, TripTabs } from "../editorial";
 import { itineraryEntryHref, itineraryHref } from "../itinerary/links";
@@ -65,11 +66,7 @@ export function PlacesView({ places, links, trip, date, filter, itineraryDate }:
   const [copyMessage, setCopyMessage] = useState("");
   const visible = useMemo(() => filterPlaces(places, links, filter, date), [places, links, filter, date]);
   const ordered = useMemo(() => filter === "date" ? sortSchedule(links.filter((entry) => entry.local_date === date)) : [], [links, filter, date]);
-  const firstVisits = useMemo(() => {
-    const slots = new Map<string, number>();
-    ordered.forEach(({ place_id }, index) => { if (place_id && !slots.has(place_id)) slots.set(place_id, index + 1); });
-    return slots;
-  }, [ordered]);
+  const firstVisits = useMemo(() => firstVisitNumbers(ordered), [ordered]);
   // On a date, list places in visit order so list numbers match the pins.
   const shown = useMemo(() => {
     const rows = searchPlaces(visible, find);
@@ -93,15 +90,8 @@ export function PlacesView({ places, links, trip, date, filter, itineraryDate }:
       return place ? [{ entry, place, number: index + 1 }] : [];
     });
   }, [ordered, shown]);
-  const routeSegments = useMemo(() => {
-    const points = new Map(pins.map(({ id, point }) => [id, point]));
-    return dayVisits.flatMap(({ place, number }, index) => {
-      const next = dayVisits[index + 1];
-      const from = points.get(place.id);
-      const to = next && points.get(next.place.id);
-      return from && to && next.number === number + 1 && place.id !== next.place.id ? [[from, to]] : [];
-    });
-  }, [dayVisits, pins]);
+  const routeSegments = useMemo(() => visitOrderRoute(dayVisits.map(({ place, number }) => ({ placeId: place.id, number })),
+    new Map(pins.map(({ id, point }) => [id, point]))), [dayVisits, pins]);
   const visits = useMemo(() => {
     const counts = new Map<string, number>();
     for (const { place_id } of links) if (place_id) counts.set(place_id, (counts.get(place_id) ?? 0) + 1);
