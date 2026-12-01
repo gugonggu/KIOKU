@@ -24,6 +24,7 @@ import { changePlacement, saveItinerary } from "./actions";
 import { DayMapPanel, DayMapProvider } from "./day-map";
 import { PlacementForm, ScheduleEditor } from "./forms";
 import { itineraryHref, itinerarySelectedHref } from "./links";
+import { TripOverview } from "./overview";
 import { ScheduleList } from "./schedule-list";
 import "./day-map.css";
 
@@ -149,25 +150,8 @@ export default async function ItineraryPage({ params, searchParams }: PageProps<
 
   if (overview && !mode) return <div className="editorial-page editorial-itinerary">
     {header}
-    <section className="itinerary-contents" aria-labelledby="itinerary-contents-heading">
-      <h2 id="itinerary-contents-heading">전체 일정</h2>
-      {[...dated].sort(([first], [second]) => first.localeCompare(second)).map(([day, rows]) => {
-        const inTrip = !!trip.start_date && !outsideTrip(trip, day);
-        return <section className="itinerary-contents-day" key={day} aria-labelledby={`contents-${day}`}>
-          <h3 id={`contents-${day}`}>
-            {inTrip ? <Link className="quiet-link" href={itineraryHref(trip.id, day)}>
-              Day {dayNumber(trip.start_date!, day)} · {dateLabel(day)} · 일정 {rows.length}개
-              <ChevronRight size={16} aria-hidden />
-            </Link> : <span>{dateLabel(day)} · {date ? "여행 기간 밖" : "날짜 지정"}</span>}
-          </h3>
-          <ul>{sortSchedule(rows).map((row) => <li key={row.id}>
-            <span>{timeLabel(row)}</span><strong>{row.title}</strong>
-          </li>)}</ul>
-        </section>;
-      })}
-      {dated.size === 0 && <p className="plan-empty">날짜가 정해진 일정이 없어요.</p>}
-      <Link className="quiet-link" href={itineraryHref(trip.id, date, undefined, undefined, true)}>후보함 {undated.length}개<ChevronRight size={16} aria-hidden /></Link>
-    </section>
+    <TripOverview trip={trip} schedule={plan.schedule} places={plan.places} bookings={bookings} visits={visitStatusesById}
+      contextDate={date} selected={typeof query.day === "string" && isCalendarDate(query.day) ? query.day : null} />
     <TripTabs href={homeHref} active="itinerary" date={date} mapLink={map} />
   </div>;
 
