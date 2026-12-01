@@ -14,6 +14,32 @@ test("regions come only from cities written in an address", () => {
   assert.equal(regionOf("Sapporo Station"), null);
 });
 
+test("regions read search-style addresses without mistaking streets, markets or wards for cities", () => {
+  // Comma-separated, smallest part first, as place search results are formatted.
+  assert.equal(regionOf("삿포로 TV 타워, 오도리니시 1초메, 주오구, 삿포로시, 060-0042, 일본"), "삿포로");
+  assert.equal(regionOf("さっぽろテレビ塔, 大通西1丁目, 中央区, 札幌市, 060-0042, 日本"), "札幌");
+  assert.equal(regionOf("三角市場, 稲穂3丁目, 小樽市, 047-0032, 日本"), "小樽");
+  assert.equal(regionOf("函館朝市, 若松町, 函館市, 040-0063, 日本"), "函館");
+  // Street names ending in 니시 (西) or 히가시 (東) are not cities.
+  assert.equal(regionOf("오도리니시 1초메, 주오구"), null);
+  assert.equal(regionOf("오도리히가시 2, 주오구"), null);
+  // A postcode or country before the prefecture.
+  assert.equal(regionOf("〒047-0032 北海道小樽市稲穂2丁目"), "小樽");
+  assert.equal(regionOf("日本、〒047-0032 北海道小樽市稲穂2丁目"), "小樽");
+  // Districts (郡) and city names that themselves contain 市.
+  assert.equal(regionOf("北海道虻田郡ニセコ町"), "ニセコ");
+  assert.equal(regionOf("北海道余市郡余市町黒川町"), "余市");
+  assert.equal(regionOf("北海道 余市郡 余市町 黒川町"), "余市");
+  assert.equal(regionOf("三重県四日市市"), "四日市");
+  assert.equal(regionOf("石川県野々市市"), "野々市");
+  // Without a prefecture, a city still needs an address after it.
+  assert.equal(regionOf("小樽市稲穂2丁目"), "小樽");
+  assert.equal(regionOf("札幌市中央区大通西"), "札幌");
+  assert.equal(regionOf("二条市場"), null);
+  // Tokyo's special wards are not 市町村, and a neighbourhood ending in 町 is not a city.
+  assert.equal(regionOf("東京都千代田区有楽町1丁目"), null);
+});
+
 const places = new Map([
   ["station", { id: "station", address: "홋카이도 오타루시 이나호 2", address_ja: "北海道小樽市稲穂2丁目" }],
   ["street", { id: "street", address: null, address_ja: "北海道小樽市堺町" }],
@@ -29,6 +55,18 @@ test("a day shows Korean city names first and never the same city in two scripts
   const sapporo = [{ place_id: "park" }, { place_id: "tower" }];
   assert.deepEqual(dayRegions(sapporo.map((entry) => ({ title: "", kind: "PLACE", ...entry })), places), ["札幌"]);
   assert.deepEqual(dayRegions([{ title: "", kind: "PLACE", place_id: "unknown" }], places), []);
+});
+
+test("a Japanese address in the main address field still counts as Japanese", () => {
+  // A place found by a Japanese search keeps its Japanese address in both fields.
+  const mixed = new Map([
+    ["station", { id: "station", address: "홋카이도 오타루시 이나호 2", address_ja: null }],
+    ["canal", { id: "canal", address: "北海道小樽市港町", address_ja: "北海道小樽市港町" }],
+    ["museum", { id: "museum", address: "北海道小樽市住吉町4-1", address_ja: null }],
+  ]);
+  const entries = ["station", "canal", "museum"].map((place_id) => ({ title: "", kind: "PLACE", place_id }));
+  assert.deepEqual(dayRegions(entries, mixed), ["오타루"]);
+  assert.deepEqual(dayRegions(entries.slice(1), mixed), ["小樽"]);
 });
 
 test("a day summary lists main stops and moves separately", () => {
